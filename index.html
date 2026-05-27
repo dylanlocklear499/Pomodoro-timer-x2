@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Pomodoro Timer</title>
+
+  <!-- PWA: iOS fullscreen + home screen -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+  <meta name="apple-mobile-web-app-title" content="Pomodoro" />
+
+  <!-- PWA: Android / Chrome -->
+  <meta name="theme-color" content="#1a1a1a" />
+  <link rel="manifest" href='data:application/manifest+json,{"name":"Pomodoro Timer","short_name":"Pomodoro","display":"standalone","orientation":"portrait","background_color":"#1a1a1a","theme_color":"#1a1a1a","start_url":"."}'>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #1a1a1a;
+      --accent: #D97757;
+      --text-primary: #F0EDE8;
+      --text-muted: #6B6560;
+      --text-faint: #3a3835;
+      --border: rgba(240, 237, 232, 0.1);
+    }
+
+    body {
+      font-family: 'DM Sans', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text-primary);
+      min-height: 100vh;
+      min-height: -webkit-fill-available;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    body::before {
+      content: '';
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -60%);
+      width: 600px;
+      height: 600px;
+      background: radial-gradient(ellipse at center, rgba(217, 119, 87, 0.06) 0%, transparent 70%);
+      pointer-events: none;
+    }
+
+    /* ── Mute button ── */
+    .btn-mute {
+      position: fixed;
+      top: env(safe-area-inset-top, 1.25rem);
+      right: 1.25rem;
+      margin-top: 1.25rem;
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: border-color 0.15s, color 0.15s, transform 0.12s;
+      z-index: 10;
+    }
+    .btn-mute:hover { border-color: rgba(240,237,232,0.3); color: var(--text-primary); }
+    .btn-mute:active { transform: scale(0.94); }
+    .btn-mute.muted { color: var(--text-faint); border-color: rgba(240,237,232,0.05); }
+    .btn-mute:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+    /* ── Main layout ── */
+    .pomo-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 2rem 1.5rem 1rem;
+      width: 100%;
+      max-width: 480px;
+      position: relative;
+      z-index: 1;
+    }
+
+    .pomo-counter {
+      font-size: 11px;
+      font-weight: 400;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      align-self: flex-end;
+      margin-bottom: 3rem;
+    }
+
+    .pomo-phase {
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 2rem;
+      opacity: 0.9;
+      transition: color 0.4s ease, opacity 0.4s ease;
+    }
+    .pomo-phase.break-mode { color: #7EB8A4; }
+
+    .pomo-svg-wrap {
+      position: relative;
+      width: clamp(240px, 50vw, 320px);
+      height: clamp(240px, 50vw, 320px);
+      margin-bottom: 2.5rem;
+    }
+    .pomo-svg-wrap svg { width: 100%; height: 100%; overflow: visible; }
+
+    #progress-ring { transition: stroke 0.4s ease; }
+
+    .pomo-time {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      font-family: 'DM Mono', monospace;
+      font-size: clamp(44px, 10vw, 62px);
+      font-weight: 400;
+      color: var(--text-primary);
+      letter-spacing: -2px;
+      white-space: nowrap;
+      user-select: none;
+    }
+
+    .pomo-dots { display: flex; gap: 10px; margin-bottom: 2.5rem; }
+
+    .pomo-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      border: 1.5px solid var(--text-muted);
+      background: transparent;
+      transition: background 0.4s, border-color 0.4s, transform 0.2s;
+    }
+    .pomo-dot.filled {
+      background: var(--accent);
+      border-color: var(--accent);
+      transform: scale(1.15);
+    }
+
+    /* ── Buttons ── */
+    .pomo-btns { display: flex; gap: 12px; align-items: center; }
+
+    .btn-primary {
+      padding: 14px 44px;
+      font-family: 'DM Sans', system-ui, sans-serif;
+      font-size: 15px;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      border-radius: 100px;
+      border: none;
+      background: var(--accent);
+      color: #fff;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+      transition: opacity 0.15s, transform 0.12s;
+    }
+    .btn-primary:hover { opacity: 0.88; }
+    .btn-primary:active { transform: scale(0.97); }
+    .btn-primary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; opacity: 0.88; }
+
+    .btn-secondary {
+      padding: 13px 28px;
+      font-family: 'DM Sans', system-ui, sans-serif;
+      font-size: 14px;
+      font-weight: 400;
+      border-radius: 100px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+      transition: border-color 0.15s, color 0.15s, transform 0.12s;
+    }
+    .btn-secondary:hover { border-color: rgba(240,237,232,0.25); color: var(--text-primary); }
+    .btn-secondary:active { transform: scale(0.97); }
+    .btn-secondary:focus-visible {
+      outline: 2px solid rgba(240,237,232,0.4);
+      outline-offset: 3px;
+      border-color: rgba(240,237,232,0.25);
+      color: var(--text-primary);
+    }
+
+    /* ── Motivational message ── */
+    .pomo-message {
+      height: 1.4em;
+      margin-top: 1.5rem;
+      font-size: 13px;
+      color: var(--text-muted);
+      letter-spacing: 0.02em;
+      opacity: 0;
+      transition: opacity 0.6s ease;
+      text-align: center;
+    }
+    .pomo-message.visible { opacity: 1; }
+
+    /* ── Stats ── */
+    .pomo-stats {
+      display: flex;
+      gap: 2rem;
+      margin-top: 2rem;
+      padding-top: 1.5rem;
+      border-top: 1px solid rgba(240,237,232,0.06);
+      width: 100%;
+      justify-content: center;
+    }
+    .stat-item { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+    .stat-value {
+      font-family: 'DM Mono', monospace;
+      font-size: 22px;
+      font-weight: 400;
+      color: var(--text-primary);
+      letter-spacing: -0.5px;
+    }
+    .stat-label {
+      font-size: 10px;
+      font-weight: 400;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--text-faint);
+    }
+
+    /* ── Footer ── */
+    .pomo-footer {
+      position: fixed;
+      bottom: calc(env(safe-area-inset-bottom, 0px) + 1.25rem);
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 11px;
+      color: var(--text-faint);
+      letter-spacing: 0.06em;
+      user-select: none;
+    }
+
+    @media (max-width: 400px) {
+      .pomo-counter { margin-bottom: 2rem; }
+      .pomo-phase { margin-bottom: 1.5rem; }
+      .pomo-svg-wrap { margin-bottom: 2rem; }
+      .pomo-dots { margin-bottom: 2rem; }
+      .btn-primary { padding: 13px 36px; font-size: 14px; }
+      .btn-secondary { padding: 12px 22px; font-size: 13px; }
+      .pomo-stats { gap: 1.5rem; }
+    }
+  </style>
+</head>
+<body>
+
+<button class="btn-mute" id="btn-mute" onclick="toggleMute()" aria-label="Mute sound">
+  <svg id="icon-sound" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+    <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+    <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+  </svg>
+  <svg id="icon-muted" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:none">
+    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+    <line x1="23" y1="9" x2="17" y2="15"/>
+    <line x1="17" y1="9" x2="23" y2="15"/>
+  </svg>
+</button>
+
+<div class="pomo-wrap">
+  <p class="pomo-counter" id="counter">0 pomodoros today</p>
+
+  <p class="pomo-phase" id="phase-label">Focus</p>
+
+  <div class="pomo-svg-wrap">
+    <svg viewBox="0 0 320 320" aria-hidden="true">
+      <circle cx="160" cy="160" r="148" fill="none" stroke="#2E2E2E" stroke-width="6"/>
+      <circle id="progress-ring" cx="160" cy="160" r="148"
+        fill="none" stroke="#D97757" stroke-width="6"
+        stroke-linecap="round"
+        transform="rotate(-90 160 160)"/>
+      <circle cx="160" cy="160" r="136" fill="#1E1E1E"/>
+    </svg>
+    <div class="pomo-time" id="display">25:00</div>
+  </div>
+
+  <div class="pomo-dots">
+    <div class="pomo-dot" id="dot-0"></div>
+    <div class="pomo-dot" id="dot-1"></div>
+    <div class="pomo-dot" id="dot-2"></div>
+    <div class="pomo-dot" id="dot-3"></div>
+  </div>
+
+  <div class="pomo-btns">
+    <button class="btn-secondary" onclick="pomodoroReset()">Reset</button>
+    <button class="btn-primary" id="btn-toggle" onclick="pomodoroToggle()">Start</button>
+  </div>
+
+  <p class="pomo-message" id="motivation" aria-live="polite"></p>
+
+  <div class="pomo-stats">
+    <div class="stat-item">
+      <span class="stat-value" id="stat-minutes">0</span>
+      <span class="stat-label">Focus minutes</span>
+    </div>
+    <div class="stat-item">
+      <span class="stat-value" id="stat-sessions">0</span>
+      <span class="stat-label">Sessions done</span>
+    </div>
+  </div>
+</div>
+
+<p class="pomo-footer">Built with Claude</p>
+
+<script>
+  // ── Generate home screen icon ─────────────────────────────────────────────
+  (function() {
+    const c = document.createElement('canvas');
+    c.width = c.height = 180;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#1a1a1a';
+    ctx.fillRect(0, 0, 180, 180);
+    ctx.beginPath();
+    ctx.arc(90, 90, 72, -Math.PI / 2, Math.PI * 1.5);
+    ctx.strokeStyle = '#2E2E2E';
+    ctx.lineWidth = 10;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(90, 90, 72, -Math.PI / 2, Math.PI * 0.5);
+    ctx.strokeStyle = '#D97757';
+    ctx.lineWidth = 10;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(90, 90, 58, 0, Math.PI * 2);
+    ctx.fillStyle = '#1E1E1E';
+    ctx.fill();
+    const link = document.createElement('link');
+    link.rel = 'apple-touch-icon';
+    link.href = c.toDataURL('image/png');
+    document.head.appendChild(link);
+  })();
+
+  // ── Timer core ────────────────────────────────────────────────────────────
+  const PHASES = [
+    { label: 'Focus',       duration: 25 * 60 },
+    { label: 'Short Break', duration: 5 * 60  },
+  ];
+  const LONG_BREAK = { label: 'Long Break', duration: 15 * 60 };
+  const R = 148;
+  const CIRCUMFERENCE = 2 * Math.PI * R;
+
+  let totalPomodoros  = 0;
+  let focusInCycle    = 0;
+  let isRunning       = false;
+  let intervalId      = null;
+  let currentPhaseIndex = 0;
+  let secondsLeft     = PHASES[0].duration;
+  let phaseDuration   = PHASES[0].duration;
+
+  const ring = document.getElementById('progress-ring');
+  ring.style.strokeDasharray  = CIRCUMFERENCE.toFixed(2);
+  ring.style.strokeDashoffset = '0';
+
+  function getCurrentPhase() {
+    if (currentPhaseIndex === 0) return PHASES[0];
+    return focusInCycle >= 4 ? LONG_BREAK : PHASES[1];
+  }
+
+  function fmt(s) {
+    return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  function updateUI() {
+    document.getElementById('display').textContent = fmt(secondsLeft);
+    const labelEl = document.getElementById('phase-label');
+    labelEl.textContent = getCurrentPhase().label;
+    labelEl.classList.toggle('break-mode', currentPhaseIndex !== 0);
+    ring.style.stroke = currentPhaseIndex === 0 ? '#D97757' : '#7EB8A4';
+    document.getElementById('counter').textContent =
+      totalPomodoros + ' pomodoro' + (totalPomodoros !== 1 ? 's' : '') + ' today';
+    ring.style.strokeDashoffset = (CIRCUMFERENCE * (1 - secondsLeft / phaseDuration)).toFixed(2);
+    for (let i = 0; i < 4; i++)
+      document.getElementById('dot-' + i).classList.toggle('filled', i < focusInCycle);
+  }
+
+  function setButtons(running) {
+    document.getElementById('btn-toggle').textContent = running ? 'Pause' : 'Start';
+  }
+
+  // ── Daily stats ───────────────────────────────────────────────────────────
+  const TODAY = new Date().toISOString().slice(0, 10);
+  let stats = JSON.parse(localStorage.getItem('pomodoro_stats') || 'null');
+  if (!stats || stats.date !== TODAY) {
+    stats = { date: TODAY, sessions: 0, focusMinutes: 0 };
+  }
+
+  function saveStats() { localStorage.setItem('pomodoro_stats', JSON.stringify(stats)); }
+
+  function updateStatsUI() {
+    document.getElementById('stat-minutes').textContent  = stats.focusMinutes;
+    document.getElementById('stat-sessions').textContent = stats.sessions;
+  }
+
+  // ── Motivational messages ─────────────────────────────────────────────────
+  const MESSAGES = [
+    'Nice work. Take a breath.',
+    'Phase complete. Stretch a moment.',
+    'Well done. Step away for a bit.',
+    'Focus session done. You earned this.',
+    'Good rhythm. Rest up.',
+  ];
+  let msgIndex = 0;
+  let msgTimeout = null;
+
+  function showMessage() {
+    const el = document.getElementById('motivation');
+    el.textContent = MESSAGES[msgIndex % MESSAGES.length];
+    msgIndex++;
+    el.classList.add('visible');
+    clearTimeout(msgTimeout);
+    msgTimeout = setTimeout(() => el.classList.remove('visible'), 4000);
+  }
+
+  // ── Audio ─────────────────────────────────────────────────────────────────
+  let audioCtx = null;
+  let muted = localStorage.getItem('pomodoro_muted') === 'true';
+
+  function applyMuteUI() {
+    const btn = document.getElementById('btn-mute');
+    document.getElementById('icon-sound').style.display = muted ? 'none' : '';
+    document.getElementById('icon-muted').style.display = muted ? ''     : 'none';
+    btn.classList.toggle('muted', muted);
+    btn.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound');
+  }
+
+  function toggleMute() {
+    muted = !muted;
+    localStorage.setItem('pomodoro_muted', muted);
+    applyMuteUI();
+  }
+
+  function getCtx() {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    return audioCtx;
+  }
+
+  function playTone(freq, startTime, duration, gainPeak, ctx) {
+    const osc  = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, startTime);
+    gain.gain.setValueAtTime(0, startTime);
+    gain.gain.linearRampToValueAtTime(gainPeak, startTime + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
+    osc.start(startTime);
+    osc.stop(startTime + duration + 0.05);
+  }
+
+  function playWorkDone() {
+    if (muted) return;
+    const ctx = getCtx(), now = ctx.currentTime;
+    playTone(659.25, now,        1.4, 0.16, ctx);
+    playTone(987.77, now + 0.28, 1.6, 0.18, ctx);
+  }
+
+  function playBreakDone() {
+    if (muted) return;
+    const ctx = getCtx(), now = ctx.currentTime;
+    playTone(523.25, now,        0.9, 0.20, ctx);
+    playTone(659.25, now + 0.18, 0.9, 0.20, ctx);
+    playTone(783.99, now + 0.36, 1.1, 0.22, ctx);
+  }
+
+  function playStartClick() {
+    if (muted) return;
+    const ctx = getCtx(), now = ctx.currentTime;
+    playTone(880, now, 0.06, 0.06, ctx);
+  }
+
+  // ── Phase logic ───────────────────────────────────────────────────────────
+  function advancePhase() {
+    if (currentPhaseIndex === 0) {
+      totalPomodoros++;
+      focusInCycle++;
+      stats.sessions++;
+      stats.focusMinutes += 25;
+      saveStats();
+      updateStatsUI();
+      showMessage();
+      currentPhaseIndex = 1;
+      const phase = focusInCycle >= 4 ? LONG_BREAK : PHASES[1];
+      phaseDuration = phase.duration;
+      secondsLeft   = phaseDuration;
+      playWorkDone();
+    } else {
+      if (focusInCycle >= 4) focusInCycle = 0;
+      currentPhaseIndex = 0;
+      phaseDuration = PHASES[0].duration;
+      secondsLeft   = phaseDuration;
+      playBreakDone();
+    }
+    updateUI();
+    startTicking();
+  }
+
+  function startTicking() {
+    isRunning = true;
+    setButtons(true);
+    clearInterval(intervalId);
+    intervalId = setInterval(() => {
+      if (secondsLeft > 0) {
+        secondsLeft--;
+        updateUI();
+      } else {
+        clearInterval(intervalId);
+        isRunning = false;
+        advancePhase();
+      }
+    }, 1000);
+  }
+
+  function pomodoroToggle() {
+    if (isRunning) {
+      clearInterval(intervalId);
+      isRunning = false;
+      setButtons(false);
+    } else {
+      playStartClick();
+      startTicking();
+    }
+  }
+
+  function pomodoroReset() {
+    clearInterval(intervalId);
+    isRunning         = false;
+    currentPhaseIndex = 0;
+    focusInCycle      = 0;
+    phaseDuration     = PHASES[0].duration;
+    secondsLeft       = phaseDuration;
+    setButtons(false);
+    updateUI();
+    for (let i = 0; i < 4; i++) document.getElementById('dot-' + i).classList.remove('filled');
+  }
+
+  // ── Init ──────────────────────────────────────────────────────────────────
+  applyMuteUI();
+  updateStatsUI();
+  updateUI();
+</script>
+</body>
+</html>
